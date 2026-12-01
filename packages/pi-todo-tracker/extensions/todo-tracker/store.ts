@@ -5,6 +5,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { blockingDecisions } from './decisions.ts';
 
 export type Status = 'open' | 'done' | 'dropped';
 
@@ -85,6 +86,8 @@ export interface OpParams {
   id?: number;
   evidence?: string;
   reason?: string;
+  /** check only: proceed although pending decisions block the item; needs reason. */
+  force?: boolean;
 }
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
@@ -307,6 +310,14 @@ export const applyOp = (tracker: Tracker, params: OpParams): string | undefined 
   }
   if (params.op === 'check') {
     if (!params.evidence) return 'evidence required for check';
+    const blockers = blockingDecisions(tracker, item.id);
+    if (blockers.length > 0) {
+      const ids = blockers.map((decision) => `d-${decision.id}`).join(', ');
+      if (!params.force)
+        return `#${item.id} is blocked by pending ${ids}; resolve it, or pass force with a reason`;
+      if (!params.reason) return 'reason required with force';
+      item.notes.push(`forced past ${ids}: ${params.reason}`);
+    }
     item.status = 'done';
     item.evidence = params.evidence;
     return undefined;

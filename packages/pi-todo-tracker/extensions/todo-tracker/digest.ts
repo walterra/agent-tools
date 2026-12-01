@@ -3,6 +3,7 @@
  * system prompt without breaking prompt caching. The state digest is a message that is
  * only injected when it differs from the last digest still present in the context.
  */
+import { renderDecisionLines } from './decisions.ts';
 import type { Item, Tracker } from './store.ts';
 
 export const DIGEST_ENTRY = 'tracker-digest';
@@ -13,7 +14,10 @@ export const RULES = `Tracker rules (todo_tracker tool):
 - Keep the task checklist in the todo_tracker tool. Do not re-print the full list in replies.
 - Call check only for work executed and verified in this session, with evidence. Unverified or user-performed work stays open; add a note saying what is missing.
 - Split an item when only part of it is done. Do not tick the parent until all parts are checked.
-- Record a user decision with a note, then check or drop the item. A pending decision stays open with its options in a note.
+- Ask the user to choose with decide.ask(question, options[{key,label}], recommendation, default, blocks). Do not make the choice yourself and do not turn decisions into checklist items.
+- Items listed in blocks cannot be checked while the decision is pending; work on other items. Never use force to bypass a pending decision unless the user says so.
+- When the user answers in chat, record it with decide.resolve(decisionId, chosen, decidedBy="user"). Use decidedBy="agent-assumed" only when you must proceed without an answer; it stays flagged as unconfirmed.
+- Decisions made in the web UI arrive as "tracker <name>: user decided ..." messages. A decided outcome is final; use decide.supersede to change it.
 - Mark optional or deferred work "(optional)" in its text instead of dropping it. Items are never deleted, reworded or reordered; drop needs a reason.
 - Messages starting "tracker <name>: user ..." come from the web UI. Treat them as user input.
 - When the user names the next item, work only on that item.
@@ -25,9 +29,27 @@ const line = (item: Item): string => {
   return `${indent}[ ] #${item.id} ${item.text}${origin}`;
 };
 
+/** Pending decisions with their options, plus outcomes the user has not confirmed yet. */
+const openDecisionLines = (tracker: Tracker): string[] => {
+  const relevant = new Set(
+    tracker.decisions
+      .filter(
+        (decision) =>
+          decision.status === 'pending' ||
+          (decision.status === 'decided' && decision.decidedBy !== 'user')
+      )
+      .map((decision) => `d-${decision.id} `)
+  );
+  if (relevant.size === 0) return [];
+  const lines = renderDecisionLines(tracker).filter(
+    (text) => text.startsWith('  ') || [...relevant].some((prefix) => text.startsWith(prefix))
+  );
+  return ['decisions:', ...lines];
+};
+
 /** Open items grouped under their open parents. Returns undefined for an empty tracker. */
 export const formatDigest = (name: string, tracker: Tracker): string | undefined => {
-  if (tracker.items.length === 0) return undefined;
+  if (tracker.items.length === 0 && tracker.decisions.length === 0) return undefined;
   const resolved = tracker.items.filter((item) => item.status !== 'open').length;
   const header = `tracker ${name}: ${resolved}/${tracker.items.length} done`;
   const openTop = tracker.items.filter(
@@ -39,11 +61,12 @@ export const formatDigest = (name: string, tracker: Tracker): string | undefined
       .filter((child) => child.parent === item.id && child.status === 'open')
       .map(line),
   ]);
-  if (lines.length === 0) return `${header}; no open items`;
+  const decisionLines = openDecisionLines(tracker);
+  if (lines.length === 0 && decisionLines.length === 0) return `${header}; no open items`;
   const shown = lines.slice(0, MAX_DIGEST_ITEMS);
   const hidden = lines.length - shown.length;
   const more = hidden > 0 ? [`... ${hidden} more open (use todo_tracker op=list)`] : [];
-  return [header, ...shown, ...more].join('\n');
+  return [header, ...shown, ...more, ...decisionLines].join('\n');
 };
 
 interface ContextEntry {

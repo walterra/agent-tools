@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  applyDecisionOp,
   askDecision,
   blockingDecisions,
   renderDecisionLines,
@@ -178,4 +179,55 @@ test('render shows options with tags while pending and the outcome afterwards', 
   assert.deepEqual(renderDecisionLines(tracker), [
     'd-1 [decided] scope? blocks #1 -> A [agent-assumed, unconfirmed]',
   ]);
+});
+
+test('check is blocked by a pending decision; force with a reason records a note', () => {
+  const tracker = asked();
+  assert.match(
+    applyOp(tracker, { op: 'check', id: 1, evidence: 'e' }) ?? '',
+    /blocked by pending d-1/
+  );
+  assert.equal(tracker.items[0].status, 'open');
+  assert.match(
+    applyOp(tracker, { op: 'check', id: 1, evidence: 'e', force: true }) ?? '',
+    /reason required with force/
+  );
+  assert.equal(
+    applyOp(tracker, { op: 'check', id: 1, evidence: 'e', force: true, reason: 'user said go' }),
+    undefined
+  );
+  assert.equal(tracker.items[0].status, 'done');
+  assert.deepEqual(tracker.items[0].notes, ['forced past d-1: user said go']);
+});
+
+test('check works again once the decision is resolved or withdrawn', () => {
+  const resolved = asked();
+  resolveDecision(resolved, { id: 1, chosen: 'A', decidedBy: 'user', decidedVia: 'chat' });
+  assert.equal(applyOp(resolved, { op: 'check', id: 1, evidence: 'e' }), undefined);
+  const withdrawn = asked();
+  withdrawDecision(withdrawn, { id: 1, reason: 'moot' });
+  assert.equal(applyOp(withdrawn, { op: 'check', id: 1, evidence: 'e' }), undefined);
+});
+
+test('applyDecisionOp maps tool ops and records decidedVia chat', () => {
+  const tracker = trackerWithItem();
+  assert.equal(
+    applyDecisionOp(tracker, { op: 'decide.ask', question: 'q?', options: OPTIONS, blocks: [1] }),
+    undefined
+  );
+  assert.equal(
+    applyDecisionOp(tracker, {
+      op: 'decide.resolve',
+      decisionId: 1,
+      chosen: 'A',
+      decidedBy: 'user',
+    }),
+    undefined
+  );
+  assert.equal(tracker.decisions[0].decidedVia, 'chat');
+  assert.equal(applyDecisionOp(tracker, { op: 'decide.list' }), undefined);
+  assert.match(
+    applyDecisionOp(tracker, { op: 'decide.resolve', decisionId: 1, chosen: 'B' }) ?? '',
+    /decidedBy required/
+  );
 });

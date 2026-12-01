@@ -3,7 +3,7 @@
  * returns an error string (nothing changed) or undefined. Persisting is the caller's job
  * (see mutateTracker in store.ts). Node builtins only.
  */
-import type { Decision, DecisionOption, Tracker } from './store.ts';
+import type { Decision, DecisionOption, OpParams, Tracker } from './store.ts';
 
 export interface AskParams {
   question?: string;
@@ -20,6 +20,23 @@ export interface ResolveParams {
   decidedBy?: 'user' | 'agent-assumed' | 'default-applied';
   decidedVia?: 'chat' | 'web-ui';
   rationale?: string;
+}
+
+export const DECISION_OPS = [
+  'decide.ask',
+  'decide.resolve',
+  'decide.supersede',
+  'decide.withdraw',
+  'decide.list',
+] as const;
+
+export interface DecisionOpParams extends AskParams {
+  op: (typeof DECISION_OPS)[number];
+  decisionId?: number;
+  chosen?: string;
+  decidedBy?: ResolveParams['decidedBy'];
+  rationale?: string;
+  reason?: string;
 }
 
 const OPTION_KEY_PATTERN = /^[A-Za-z0-9_-]{1,16}$/;
@@ -167,3 +184,28 @@ export const renderDecisionLines = (tracker: Tracker): string[] =>
     });
     return [head, ...options];
   });
+
+export const isDecisionOp = (params: OpParams | DecisionOpParams): params is DecisionOpParams =>
+  (DECISION_OPS as readonly string[]).includes(params.op);
+
+/** Tool entry point. The tool is the chat channel, so resolutions are recorded as decidedVia chat. */
+export const applyDecisionOp = (tracker: Tracker, params: DecisionOpParams): string | undefined => {
+  switch (params.op) {
+    case 'decide.ask':
+      return askDecision(tracker, params);
+    case 'decide.resolve':
+      return resolveDecision(tracker, {
+        id: params.decisionId,
+        chosen: params.chosen,
+        decidedBy: params.decidedBy,
+        decidedVia: 'chat',
+        rationale: params.rationale,
+      });
+    case 'decide.supersede':
+      return supersedeDecision(tracker, { ...params, id: params.decisionId });
+    case 'decide.withdraw':
+      return withdrawDecision(tracker, { id: params.decisionId, reason: params.reason });
+    case 'decide.list':
+      return undefined;
+  }
+};

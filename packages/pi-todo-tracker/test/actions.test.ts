@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { handleWebAction, parseWebAction } from '../extensions/todo-tracker/actions.ts';
+import { askDecision } from '../extensions/todo-tracker/decisions.ts';
 import { claimPendingEvents } from '../extensions/todo-tracker/inbox.ts';
 import {
   applyOp,
@@ -63,4 +64,23 @@ test('web actions use the same guards, mark user items, and queue inbox events',
     ]
   );
   assert.deepEqual(claimPendingEvents(dir, 'dev'), [], 'each event is claimed once');
+});
+
+test('a web tick is not blocked by a pending decision and leaves a note', () => {
+  const dir = tempProjectDir('actions-blocked');
+  const tracker = emptyTracker();
+  applyOp(tracker, { op: 'add', text: 'blocked item' });
+  askDecision(tracker, {
+    question: 'q?',
+    options: [
+      { key: 'A', label: 'one' },
+      { key: 'B', label: 'two' },
+    ],
+    blocks: [1],
+  });
+  saveTracker(dir, 'dev', tracker);
+  assert.equal(handleWebAction(dir, 'dev', { kind: 'tick', id: 1 }), undefined);
+  const [item] = readTracker(dir, 'dev')?.items ?? [];
+  assert.equal(item.status, 'done');
+  assert.deepEqual(item.notes, ['forced past d-1: user ticked in web UI']);
 });

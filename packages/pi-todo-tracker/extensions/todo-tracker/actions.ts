@@ -60,7 +60,14 @@ export const parseWebAction = (body: unknown): WebAction | string => {
 const toOp = (action: WebAction): OpParams => {
   switch (action.kind) {
     case 'tick':
-      return { op: 'check', id: action.id, evidence: USER_EVIDENCE };
+      // The user is the authority on pending decisions, so a web tick never gets blocked.
+      return {
+        op: 'check',
+        id: action.id,
+        evidence: USER_EVIDENCE,
+        force: true,
+        reason: 'user ticked in web UI',
+      };
     case 'reopen':
       return { op: 'reopen', id: action.id };
     case 'drop':
