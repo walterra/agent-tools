@@ -9,8 +9,10 @@ import { join } from 'node:path';
 export interface InboxEvent {
   id: string;
   at: number;
-  kind: 'tick' | 'reopen' | 'drop' | 'comment' | 'add';
-  itemId: number;
+  kind: 'tick' | 'reopen' | 'drop' | 'comment' | 'add' | 'decide';
+  /** Absent for decide events, which carry decisionId instead. */
+  itemId?: number;
+  decisionId?: number;
   summary: string;
   deliver: 'steer' | 'nextTurn';
 }

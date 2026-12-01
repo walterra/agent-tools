@@ -153,9 +153,9 @@ export default function (pi: ExtensionAPI) {
   const deliverInbox = (ctx: ExtensionContext, source: 'live' | 'backlog'): void => {
     if (!bound) return;
     for (const event of claimPendingEvents(dirOf(ctx), bound)) {
-      // Only a live comment wakes an idle agent. Clicks (tick, add, drop) just queue, and
+      // Only a live comment or decision wakes an idle agent. Clicks (tick, add, drop) just queue, and
       // backlog from before this session bound never starts a turn on its own at startup.
-      const wake = source === 'live' && event.kind === 'comment';
+      const wake = source === 'live' && (event.kind === 'comment' || event.kind === 'decide');
       pi.sendMessage(
         {
           customType: 'tracker-event',
