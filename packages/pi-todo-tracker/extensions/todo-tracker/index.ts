@@ -20,7 +20,7 @@ import { DIGEST_ENTRY, digestToInject, RULES } from './digest.ts';
 import { claimPendingEvents, inboxFileName } from './inbox.ts';
 import { describeOutdatedLeader, outdatedLeader } from './leader.ts';
 import { projectDirOf, projectKeyOf } from './paths.ts';
-import { describeProject, registerProject } from './project.ts';
+import { currentBranch, describeProject, registerProject } from './project.ts';
 import { ensureServer, isServerWanted, type RunningServer } from './server.ts';
 import {
   applyOp,
@@ -31,6 +31,7 @@ import {
   mutateTracker,
   type OpParams,
   readTracker,
+  recordBranch,
   renderLines,
   saveTracker,
   type Tracker,
@@ -230,7 +231,7 @@ export default function (pi: ExtensionAPI) {
       ref = localRef(ctx.cwd, input);
       if (trackerExists(ref))
         return `tracker "${input}" exists; /todo-tracker use ${input} binds to it`;
-      saveTracker(ref.dir, ref.name, emptyTracker());
+      saveTracker(ref.dir, ref.name, { ...emptyTracker(), branch: currentBranch(ctx.cwd) });
     } else {
       const resolved = resolveUse({ cwd: ctx.cwd, repoRoot: repoRootOf(ctx.cwd), input });
       if ('error' in resolved) return resolved.error;
@@ -238,6 +239,7 @@ export default function (pi: ExtensionAPI) {
     }
     bound = ref.name;
     boundRef = ref;
+    recordBranch(ref.dir, ref.name, currentBranch(ctx.cwd));
     registerProject(ctx.cwd);
     startTakeoverTimer(ctx);
     pi.appendEntry(BINDING_ENTRY, bindingOf(ctx.cwd, ref));
@@ -281,6 +283,7 @@ export default function (pi: ExtensionAPI) {
       }
     }
     if (boundRef) {
+      recordBranch(boundRef.dir, boundRef.name, currentBranch(ctx.cwd));
       registerProject(ctx.cwd);
       bindSession(boundRef.dir, {
         sessionId: ctx.sessionManager.getSessionId(),
@@ -424,7 +427,12 @@ export default function (pi: ExtensionAPI) {
       }
       if (first !== 'use') return null;
       const cwd = process.cwd();
-      return completeUse({ cwd, repoRoot: repoRootOf(cwd), prefix: second }).map((name) => ({
+      return completeUse({
+        cwd,
+        repoRoot: repoRootOf(cwd),
+        prefix: second,
+        branch: currentBranch(cwd),
+      }).map((name) => ({
         value: `use ${name}`,
         label: name,
       }));

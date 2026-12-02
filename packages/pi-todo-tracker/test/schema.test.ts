@@ -7,9 +7,13 @@ import {
   applyOp,
   CURRENT_SCHEMA_VERSION,
   emptyTracker,
+  listTrackers,
   mutateTracker,
+  normalizeTracker,
   readTracker,
+  recordBranch,
   saveTracker,
+  type Tracker,
 } from '../extensions/todo-tracker/store.ts';
 
 const freshDir = (): string => mkdtempSync(join(tmpdir(), 'todo-tracker-schema-'));
@@ -95,4 +99,26 @@ test('a tracker from a newer schema is read-only: mutate and save refuse', () =>
 
 test('emptyTracker is written at the current version', () => {
   assert.equal(emptyTracker().schemaVersion, CURRENT_SCHEMA_VERSION);
+});
+
+test('a v2 file migrates to v3 without a branch and keeps its decisions', () => {
+  const v2 = { ...V1_FILE, schemaVersion: 2, decisions: [], nextDecisionId: 1 };
+  const tracker = normalizeTracker(v2 as Partial<Tracker>);
+  assert.equal(tracker.schemaVersion, 3);
+  assert.equal(tracker.branch, undefined);
+});
+
+test('recordBranch stores the branch once and skips identical or empty writes', () => {
+  const dir = freshDir();
+  saveTracker(dir, 'main', emptyTracker());
+  recordBranch(dir, 'main', undefined);
+  assert.equal(readTracker(dir, 'main')?.branch, undefined);
+  recordBranch(dir, 'main', 'feature-x');
+  const first = readTracker(dir, 'main');
+  assert.equal(first?.branch, 'feature-x');
+  recordBranch(dir, 'main', 'feature-x');
+  assert.equal(readTracker(dir, 'main')?.updatedAt, first?.updatedAt);
+  recordBranch(dir, 'main', 'feature-y');
+  assert.equal(readTracker(dir, 'main')?.branch, 'feature-y');
+  assert.equal(listTrackers(dir)[0]?.branch, 'feature-y');
 });

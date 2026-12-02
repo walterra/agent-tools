@@ -23,7 +23,10 @@ export interface TrackerRef {
 export interface SiblingTracker {
   ref: TrackerRef;
   worktree: string;
+  /** Branch of the worktree's checkout when it was last seen. */
   branch?: string;
+  /** Branch the tracker was last bound on (schema v3). */
+  trackerBranch?: string;
 }
 
 export const localRef = (cwd: string, name: string): TrackerRef => ({
@@ -63,6 +66,7 @@ export const findSiblingTrackers = (params: {
         ref: { key: project.key, dir: projectDirForKey(project.key) ?? '', name: tracker.name },
         worktree: basename(project.cwd),
         branch: project.branch,
+        trackerBranch: tracker.branch,
       }))
     )
     .filter((sibling) => sibling.ref.dir !== '');
@@ -112,15 +116,25 @@ export const resolveUse = (params: {
   return { error: `tracker "${input}" not found in this repository's worktrees` };
 };
 
-/** Completions for /tt use: this directory's trackers, then "worktree/name" for siblings. */
+/**
+ * Completions for /tt use: this directory's trackers, then "worktree/name" for siblings. Trackers
+ * recorded on the session's current branch come first within each group, which is how a branch
+ * that moved to this worktree finds its tracker.
+ */
 export const completeUse = (params: {
   cwd: string;
   repoRoot: string;
   prefix: string;
+  branch?: string;
 }): string[] => {
-  const { cwd, repoRoot, prefix } = params;
-  const ownDir = projectDirOf(cwd);
-  const own = listTrackers(ownDir).map((tracker) => tracker.name);
-  const siblings = findSiblingTrackers({ cwd, repoRoot }).map(qualifiedName);
+  const { cwd, repoRoot, prefix, branch } = params;
+  const onBranch = (trackerBranch: string | undefined): number =>
+    branch !== undefined && trackerBranch === branch ? 0 : 1;
+  const own = [...listTrackers(projectDirOf(cwd))]
+    .sort((a, b) => onBranch(a.branch) - onBranch(b.branch))
+    .map((tracker) => tracker.name);
+  const siblings = [...findSiblingTrackers({ cwd, repoRoot })]
+    .sort((a, b) => onBranch(a.trackerBranch) - onBranch(b.trackerBranch))
+    .map(qualifiedName);
   return [...own, ...siblings].filter((value) => value.startsWith(prefix));
 };

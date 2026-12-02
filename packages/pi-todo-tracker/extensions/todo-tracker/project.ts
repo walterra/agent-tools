@@ -33,6 +33,9 @@ const git = (cwd: string, args: string[]): string | undefined => {
   }
 };
 
+export const currentBranch = (cwd: string): string | undefined =>
+  git(cwd, ['branch', '--show-current']) || undefined;
+
 export const describeProject = (cwd: string): ProjectInfo => {
   const commonDir = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const repoRoot =
@@ -41,7 +44,7 @@ export const describeProject = (cwd: string): ProjectInfo => {
     cwd,
     repoRoot,
     repo: basename(repoRoot),
-    branch: git(cwd, ['branch', '--show-current']) || undefined,
+    branch: currentBranch(cwd),
     lastSeen: Date.now(),
   };
 };

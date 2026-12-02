@@ -22,6 +22,7 @@ import {
 import {
   applyOp,
   bindSession,
+  CURRENT_SCHEMA_VERSION,
   emptyTracker,
   mutateTracker,
   readTracker,
@@ -193,7 +194,7 @@ test('decisions are served with the tracker and resolved through POST', async ()
   );
   const served = JSON.parse((await get(`/api/p/${keyA}/tracker/main`)).text);
   assert.equal(served.tracker.decisions[0].status, 'pending');
-  assert.equal(served.tracker.schemaVersion, 2);
+  assert.equal(served.tracker.schemaVersion, CURRENT_SCHEMA_VERSION);
 
   const path = `/api/p/${keyA}/tracker/main/op`;
   assert.equal(await post(path, { kind: 'decide', id: 1, chosen: 'A' }), 200);

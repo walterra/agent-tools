@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { projectDirOf, projectKeyOf } from '../extensions/todo-tracker/paths.ts';
-import { emptyTracker, saveTracker, writeJsonAtomic } from '../extensions/todo-tracker/store.ts';
+import {
+  emptyTracker,
+  recordBranch,
+  saveTracker,
+  writeJsonAtomic,
+} from '../extensions/todo-tracker/store.ts';
 import {
   bindingOf,
   completeUse,
@@ -110,4 +115,21 @@ test('completeUse lists own trackers first, then qualified sibling trackers', ()
     'kibana-a/travel',
   ]);
   assert.equal(completeUse({ cwd: here, repoRoot: REPO, prefix: '' }).includes('secret'), false);
+});
+
+test('completeUse puts trackers recorded on the current branch first', () => {
+  const wt = '/work/kibana-d';
+  makeProject(wt, REPO, ['alpha', 'beta'], 'main');
+  recordBranch(projectDirOf(wt), 'beta', 'feature-x');
+  const own = completeUse({ cwd: wt, repoRoot: REPO, prefix: '', branch: 'feature-x' });
+  assert.deepEqual(own.slice(0, 2), ['beta', 'alpha']);
+  makeProject('/work/kibana-e', REPO, ['empty'], 'main');
+  recordBranch(projectDirOf(other), 'travel', 'feature-q');
+  const fromEmpty = completeUse({
+    cwd: '/work/kibana-e',
+    repoRoot: REPO,
+    prefix: 'kibana-',
+    branch: 'feature-q',
+  });
+  assert.equal(fromEmpty[0], 'kibana-a/travel');
 });
