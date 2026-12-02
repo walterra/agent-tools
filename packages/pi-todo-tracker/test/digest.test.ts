@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { askDecision, resolveDecision } from '../extensions/todo-tracker/decisions.ts';
 import {
   DIGEST_ENTRY,
   digestToInject,
@@ -56,4 +57,36 @@ test('digest is injected only when the context lacks the same one', () => {
     lastDigestIn([{ type: 'custom_message', customType: 'other', content: 'z' }]),
     undefined
   );
+});
+
+test('digest lists pending decisions with options and unconfirmed assumptions', () => {
+  const tracker = emptyTracker();
+  applyOp(tracker, { op: 'add', text: 'a' });
+  const options = [
+    { key: 'A', label: 'one' },
+    { key: 'B', label: 'two' },
+  ];
+  askDecision(tracker, { question: 'pick?', options, blocks: [1] });
+  askDecision(tracker, { question: 'assumed?', options });
+  askDecision(tracker, { question: 'settled?', options });
+  resolveDecision(tracker, { id: 2, chosen: 'A', decidedBy: 'agent-assumed', decidedVia: 'chat' });
+  resolveDecision(tracker, { id: 3, chosen: 'A', decidedBy: 'user', decidedVia: 'chat' });
+  const digest = formatDigest('x', tracker) ?? '';
+  assert.match(digest, /decisions:/);
+  assert.match(digest, /d-1 \[pending\] pick\? blocks #1/);
+  assert.match(digest, /A: one/);
+  assert.match(digest, /d-2 .*unconfirmed/);
+  assert.doesNotMatch(digest, /settled/);
+});
+
+test('a tracker with only decisions still gets a digest', () => {
+  const tracker = emptyTracker();
+  askDecision(tracker, {
+    question: 'q?',
+    options: [
+      { key: 'A', label: 'one' },
+      { key: 'B', label: 'two' },
+    ],
+  });
+  assert.match(formatDigest('x', tracker) ?? '', /d-1 \[pending\]/);
 });

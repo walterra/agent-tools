@@ -5,6 +5,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { blockingDecisions } from './decisions.ts';
 
 export type Status = 'open' | 'done' | 'dropped';
 
@@ -19,9 +20,45 @@ export interface Item {
   notes: string[];
 }
 
+export type DecisionStatus = 'pending' | 'decided' | 'superseded' | 'withdrawn';
+
+export interface DecisionOption {
+  key: string;
+  label: string;
+  pros?: string;
+  cons?: string;
+}
+
+export interface Decision {
+  id: number;
+  question: string;
+  options: DecisionOption[];
+  recommendation?: string;
+  default?: string;
+  status: DecisionStatus;
+  chosen?: string;
+  decidedBy?: 'user' | 'agent-assumed' | 'default-applied';
+  decidedVia?: 'chat' | 'web-ui';
+  decidedAt?: number;
+  rationale?: string;
+  /** Item ids that cannot be checked while this decision is pending. */
+  blocks: number[];
+  supersedes?: number;
+}
+
+/**
+ * v1: items only, no schemaVersion field (all files written before decisions existed).
+ * v2: adds decisions and nextDecisionId. Purely additive, so a v1-only build that reads and
+ * rewrites a v2 file keeps the new fields intact.
+ */
+export const CURRENT_SCHEMA_VERSION = 2;
+
 export interface Tracker {
+  schemaVersion: number;
   nextId: number;
   items: Item[];
+  decisions: Decision[];
+  nextDecisionId: number;
   updatedAt: number;
 }
 
@@ -49,6 +86,8 @@ export interface OpParams {
   id?: number;
   evidence?: string;
   reason?: string;
+  /** check only: proceed although pending decisions block the item; needs reason. */
+  force?: boolean;
 }
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
@@ -75,12 +114,50 @@ const readJson = <T>(path: string): T | undefined => {
   }
 };
 
-export const emptyTracker = (): Tracker => ({ nextId: 1, items: [], updatedAt: Date.now() });
+export const emptyTracker = (): Tracker => ({
+  schemaVersion: CURRENT_SCHEMA_VERSION,
+  nextId: 1,
+  items: [],
+  decisions: [],
+  nextDecisionId: 1,
+  updatedAt: Date.now(),
+});
 
-export const readTracker = (dir: string, name: string): Tracker | undefined =>
-  isValidName(name) ? readJson<Tracker>(trackerPath(dir, name)) : undefined;
+/**
+ * Upgrades a parsed file to the current shape in memory; the file itself is only rewritten by the
+ * next save. A schemaVersion above CURRENT_SCHEMA_VERSION is left untouched (see isReadOnly).
+ */
+export const normalizeTracker = (raw: Partial<Tracker>): Tracker => {
+  const version = raw.schemaVersion ?? 1;
+  if (version > CURRENT_SCHEMA_VERSION) return raw as Tracker;
+  const decisions = Array.isArray(raw.decisions) ? raw.decisions : [];
+  return {
+    ...raw,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    nextId: raw.nextId ?? 1,
+    items: raw.items ?? [],
+    updatedAt: raw.updatedAt ?? Date.now(),
+    decisions,
+    nextDecisionId:
+      raw.nextDecisionId ?? decisions.reduce((max, decision) => Math.max(max, decision.id), 0) + 1,
+  };
+};
+
+/** True when a newer build wrote the file; this build must not write it back. */
+export const isReadOnly = (tracker: Tracker): boolean =>
+  tracker.schemaVersion > CURRENT_SCHEMA_VERSION;
+
+export const readTracker = (dir: string, name: string): Tracker | undefined => {
+  if (!isValidName(name)) return undefined;
+  const raw = readJson<Partial<Tracker>>(trackerPath(dir, name));
+  return raw ? normalizeTracker(raw) : undefined;
+};
 
 export const saveTracker = (dir: string, name: string, tracker: Tracker): void => {
+  if (isReadOnly(tracker))
+    throw new Error(
+      `tracker "${name}" uses schema v${tracker.schemaVersion}; update pi-todo-tracker`
+    );
   tracker.updatedAt = Date.now();
   writeJsonAtomic(trackerPath(dir, name), tracker);
 };
@@ -92,6 +169,11 @@ export const mutateTracker = (
   fn: (tracker: Tracker) => string | undefined
 ): { error?: string; tracker: Tracker } => {
   const tracker = readTracker(dir, name) ?? emptyTracker();
+  if (isReadOnly(tracker))
+    return {
+      error: `tracker "${name}" uses schema v${tracker.schemaVersion}; update pi-todo-tracker`,
+      tracker,
+    };
   const error = fn(tracker);
   if (error) return { error, tracker };
   saveTracker(dir, name, tracker);
@@ -228,6 +310,14 @@ export const applyOp = (tracker: Tracker, params: OpParams): string | undefined 
   }
   if (params.op === 'check') {
     if (!params.evidence) return 'evidence required for check';
+    const blockers = blockingDecisions(tracker, item.id);
+    if (blockers.length > 0) {
+      const ids = blockers.map((decision) => `d-${decision.id}`).join(', ');
+      if (!params.force)
+        return `#${item.id} is blocked by pending ${ids}; resolve it, or pass force with a reason`;
+      if (!params.reason) return 'reason required with force';
+      item.notes.push(`forced past ${ids}: ${params.reason}`);
+    }
     item.status = 'done';
     item.evidence = params.evidence;
     return undefined;

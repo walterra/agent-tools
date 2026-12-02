@@ -9,6 +9,13 @@ import { type FSWatcher, mkdirSync, watch } from 'node:fs';
 import { StringEnum } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import {
+  applyDecisionOp,
+  DECISION_OPS,
+  type DecisionOpParams,
+  isDecisionOp,
+  renderDecisionLines,
+} from './decisions.ts';
 import { DIGEST_ENTRY, digestToInject, RULES } from './digest.ts';
 import { claimPendingEvents, inboxFileName } from './inbox.ts';
 import { projectDirOf, projectKeyOf } from './paths.ts';
@@ -25,6 +32,7 @@ import {
   readTracker,
   renderLines,
   saveTracker,
+  type Tracker,
   unbindSession,
 } from './store.ts';
 
@@ -35,7 +43,16 @@ const WIDGET_ID = 'todo-tracker';
 const COMMAND_NAMES = ['todo-tracker', 'tt'] as const;
 
 const Params = Type.Object({
-  op: StringEnum(['list', 'add', 'split', 'check', 'drop', 'reopen', 'note'] as const),
+  op: StringEnum([
+    'list',
+    'add',
+    'split',
+    'check',
+    'drop',
+    'reopen',
+    'note',
+    ...DECISION_OPS,
+  ] as const),
   text: Type.Optional(Type.String({ description: 'item text (add) or note text (note)' })),
   parent: Type.Optional(
     Type.Number({ description: 'add: id of a top-level item to nest under (one level max)' })
@@ -45,8 +62,49 @@ const Params = Type.Object({
   evidence: Type.Optional(
     Type.String({ description: 'required for check: what was run/seen, in a few words' })
   ),
-  reason: Type.Optional(Type.String({ description: 'required for drop' })),
+  reason: Type.Optional(
+    Type.String({ description: 'required for drop, decide.withdraw, and check with force' })
+  ),
+  force: Type.Optional(
+    Type.Boolean({ description: 'check: proceed past a pending decision; needs reason' })
+  ),
+  question: Type.Optional(
+    Type.String({ description: 'decide.ask / decide.supersede: the question' })
+  ),
+  options: Type.Optional(
+    Type.Array(
+      Type.Object({
+        key: Type.String({ description: 'short key, e.g. A' }),
+        label: Type.String(),
+        pros: Type.Optional(Type.String()),
+        cons: Type.Optional(Type.String()),
+      }),
+      { description: 'decide.ask / decide.supersede: at least 2 options' }
+    )
+  ),
+  recommendation: Type.Optional(Type.String({ description: 'option key you recommend' })),
+  default: Type.Optional(Type.String({ description: 'option key applied if the user defers' })),
+  blocks: Type.Optional(
+    Type.Array(Type.Number(), { description: 'item ids that cannot be checked until decided' })
+  ),
+  decisionId: Type.Optional(Type.Number({ description: 'decision id, the number in d-<n>' })),
+  chosen: Type.Optional(
+    Type.String({ description: 'decide.resolve: option key, or free text for a custom answer' })
+  ),
+  decidedBy: Type.Optional(
+    StringEnum(['user', 'agent-assumed', 'default-applied'] as const, {
+      description: 'decide.resolve: who made the choice',
+    })
+  ),
+  rationale: Type.Optional(Type.String({ description: 'decide.resolve: why' })),
 });
+
+/** Items, then decisions when there are any. */
+const renderAll = (tracker: Tracker): string => {
+  const items = renderLines(tracker).join('\n') || 'empty';
+  const decisions = renderDecisionLines(tracker);
+  return decisions.length ? `${items}\ndecisions:\n${decisions.join('\n')}` : items;
+};
 
 interface BindingEntry {
   type?: string;
@@ -82,8 +140,11 @@ export default function (pi: ExtensionAPI) {
     const done = tracker.items.filter((item) => item.status !== 'open').length;
     const url = server ? ` - ${trackerUrl(ctx, server.url)}` : '';
     const openLines = renderLines(tracker).filter((line) => line.trimStart().startsWith('[ ]'));
+    const pending = tracker.decisions.filter((decision) => decision.status === 'pending').length;
+    const pendingNote =
+      pending > 0 ? `, ${pending} decision${pending === 1 ? '' : 's'} pending` : '';
     ctx.ui.setWidget(WIDGET_ID, [
-      `tracker ${bound} ${done}/${tracker.items.length} done${url}`,
+      `tracker ${bound} ${done}/${tracker.items.length} done${pendingNote}${url}`,
       ...openLines.slice(0, 6),
     ]);
   };
@@ -92,9 +153,9 @@ export default function (pi: ExtensionAPI) {
   const deliverInbox = (ctx: ExtensionContext, source: 'live' | 'backlog'): void => {
     if (!bound) return;
     for (const event of claimPendingEvents(dirOf(ctx), bound)) {
-      // Only a live comment wakes an idle agent. Clicks (tick, add, drop) just queue, and
+      // Only a live comment or decision wakes an idle agent. Clicks (tick, add, drop) just queue, and
       // backlog from before this session bound never starts a turn on its own at startup.
-      const wake = source === 'live' && event.kind === 'comment';
+      const wake = source === 'live' && (event.kind === 'comment' || event.kind === 'decide');
       pi.sendMessage(
         {
           customType: 'tracker-event',
@@ -251,6 +312,9 @@ export default function (pi: ExtensionAPI) {
     description:
       "Manage this session's persistent tracker checklist. Ops: list, add(text, parent?), split(id, texts), " +
       'check(id, evidence), drop(id, reason), reopen(id), note(id, text). One nesting level. ' +
+      'Decisions: decide.ask(question, options, recommendation?, default?, blocks?), ' +
+      'decide.resolve(decisionId, chosen, decidedBy), decide.supersede(decisionId, question, options), ' +
+      'decide.withdraw(decisionId, reason), decide.list. A pending decision blocks check on its items. ' +
       'Items cannot be deleted or reordered. check only for work executed and verified this session. ' +
       'The tracker is chosen by the user with /todo-tracker use|new; the tool has no name parameter.',
     promptSnippet: `Keep the task checklist in the ${TOOL_NAME} tool instead of re-printing it in replies`,
@@ -266,25 +330,27 @@ export default function (pi: ExtensionAPI) {
         bindTo(ctx, `s-${ctx.sessionManager.getSessionId().replace(/-/g, '').slice(-8)}`, 'new');
       }
       const name = bound as string;
-      const op = params as OpParams;
-      if (op.op === 'list') {
+      const op = params as OpParams | DecisionOpParams;
+      if (op.op === 'list' || op.op === 'decide.list') {
         const tracker = readTracker(dirOf(ctx), name) ?? emptyTracker();
         return {
           content: [
             {
               type: 'text',
-              text: `tracker: ${name}\n${renderLines(tracker).join('\n') || 'empty'}`,
+              text: `tracker: ${name}\n${renderAll(tracker)}`,
             },
           ],
           details: { name, tracker },
         };
       }
-      const { error, tracker } = mutateTracker(dirOf(ctx), name, (current) => applyOp(current, op));
+      const { error, tracker } = mutateTracker(dirOf(ctx), name, (current) =>
+        isDecisionOp(op) ? applyDecisionOp(current, op) : applyOp(current, op)
+      );
       if (error)
         return { content: [{ type: 'text', text: `error: ${error}` }], details: { error } };
       updateWidget(ctx);
       return {
-        content: [{ type: 'text', text: `tracker: ${name}\n${renderLines(tracker).join('\n')}` }],
+        content: [{ type: 'text', text: `tracker: ${name}\n${renderAll(tracker)}` }],
         details: { name, tracker },
       };
     },

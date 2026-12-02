@@ -5,6 +5,7 @@ Todo tracker for the [pi coding agent](https://github.com/badlogic/pi-mono). The
 - **Agent-managed list.** One tool, `todo_tracker`: add, split, check, drop, reopen, note. Items close only with evidence, and are never deleted or reordered.
 - **Live web board.** One local page for every project, repo, worktree and tracker, updated as the agent works.
 - **Two-way.** Tick, drop, comment or add items in the browser. A comment wakes an idle agent. Other clicks queue for its next turn.
+- **Decisions.** The agent asks you to choose between options instead of burying the question in a reply. You answer in chat or on the board, and items waiting on the answer stay blocked until you do.
 - **Shared across sessions.** Several pi sessions can bind to one tracker. Different sessions can keep separate trackers in the same directory.
 - **Outside your repo.** Data lives in `~/.pi/agent/tracker/`, so nothing shows up in `git status` and nothing needs a `.gitignore` entry.
 
@@ -56,20 +57,45 @@ The tool has no tracker-name parameter. It always acts on the tracker bound to t
 | `reopen` | `id` | Clears evidence and reason. Blocked if the parent is closed. |
 | `note` | `id`, `text` | Append a note |
 
+Decision ops, see [Decisions](#decisions):
+
+| Op | Parameters | Rule |
+| --- | --- | --- |
+| `decide.ask` | `question`, `options`, `recommendation?`, `default?`, `blocks?` | At least 2 options with unique keys. `recommendation` and `default` must be option keys. `blocks` lists item ids. |
+| `decide.resolve` | `decisionId`, `chosen`, `decidedBy`, `rationale?` | `chosen` is an option key or free text. `decidedBy` is `user`, `agent-assumed` or `default-applied`. |
+| `decide.supersede` | `decisionId`, `question`, `options`, ... | Keeps the old decision as `superseded` and opens a replacement that inherits `blocks`. |
+| `decide.withdraw` | `decisionId`, `reason` | Only for pending decisions. |
+| `decide.list` | | Show the decisions |
+
 An unbound session gets an error naming the existing trackers and the command to run. If the directory has no trackers yet, the first tool call creates one named `s-<session id>`.
+
+## Decisions
+
+A decision is its own record, not a checklist item. It has a question, options, an optional recommendation and default, and a list of items it blocks.
+
+```text
+d-1 [pending] scope of work? blocks #2
+  A: verify only (default)
+  B: verify and fix (recommended)
+```
+
+- **Lifecycle.** `pending` → `decided`, or `superseded` / `withdrawn`. History is kept: a decided outcome is final, and changing it means superseding it with a new decision.
+- **Blocking.** `check` on an item listed in `blocks` fails while the decision is pending. The agent can still work on other items. It can pass `force` with a `reason`, which leaves a note on the item. A tick in the web board is never blocked, because you are the one deciding.
+- **Two ways to answer.** In chat, tell the agent, which records it with `decide.resolve` (`decidedVia: chat`). On the board, pick an option or type a custom answer, optionally with a rationale (`decidedVia: web-ui`). A board answer is delivered to the agent right after the current tool calls and starts a turn if the agent is idle.
+- **Who decided.** `decidedBy` separates your choice from `agent-assumed` and `default-applied`. Those two stay flagged as unconfirmed in the digest and on the board until you confirm or change them.
 
 ## What the agent sees
 
-- **Rules.** A short block is appended to the system prompt on every run: use the tool instead of re-printing the list, `check` only with verified evidence, split partial work, record decisions, `(optional)` instead of deleting, a `next:` list at the end. The text is constant, so prompt caching is unaffected.
-- **Digest.** The open items (children under their parents, at most 15 lines) go in as a hidden message, but only when they differ from the last digest still in the context. Compaction, `/resume` and branching therefore need no extra handling.
-- **Events.** Browser actions arrive as `tracker <name>: user …` messages. Comments are delivered right after the current tool calls and start a turn if the agent is idle. Ticks, drops, reopens and new items wait for the next turn and never start one. Events that arrived while no session was bound are delivered on the next bind, without starting a turn.
+- **Rules.** A short block is appended to the system prompt on every run: use the tool instead of re-printing the list, `check` only with verified evidence, split partial work, ask with `decide.ask` instead of deciding for you, `(optional)` instead of deleting, a `next:` list at the end. The text is constant, so prompt caching is unaffected.
+- **Digest.** The open items (children under their parents, at most 15 lines), pending decisions with their options, and unconfirmed assumptions go in as a hidden message, but only when they differ from the last digest still in the context. Compaction, `/resume` and branching therefore need no extra handling.
+- **Events.** Browser actions arrive as `tracker <name>: user …` messages. Comments and decisions are delivered right after the current tool calls and start a turn if the agent is idle. Ticks, drops, reopens and new items wait for the next turn and never start one. Events that arrived while no session was bound are delivered on the next bind, without starting a turn.
 
 ## The web board
 
 The server listens on `127.0.0.1`, by default port 7331. If that port is taken it falls back to a free one and remembers it.
 
 - **Index.** Repository → worktree (branch) → trackers, with progress and the labels of live sessions. Projects without a live session sit under "inactive". There is a filter box.
-- **Tracker page.** Click a checkbox to tick or reopen. Hover an item for `comment`, `drop` and `+child`. The box at the bottom adds an item. Items you add are marked `(user)`.
+- **Tracker page.** Pending decisions sit above the list. Items they block show `blocked by d-N`. Click a checkbox to tick or reopen. Hover an item for `comment`, `drop` and `+child`. The box at the bottom adds an item. Items you add are marked `(user)`.
 - **Live.** The page follows file changes, so edits from any session or from another browser tab show up without refresh.
 
 One server serves all projects. The first pi process that needs it becomes the leader. Other processes reuse its URL. If the leader's session ends, any session bound to a tracker starts the server again on the same port within about five seconds.
@@ -88,6 +114,17 @@ One server serves all projects. The first pi process that needs it becomes the l
 ```
 
 Directory names follow pi's session directory naming. Each working directory has its own set of trackers, so two worktrees of one repo do not share trackers. Moving or renaming a directory leaves its trackers under the old name.
+
+### Schema versions
+
+Tracker files carry a `schemaVersion`.
+
+| Version | Content |
+| --- | --- |
+| 1 | Items only. Files from releases before 0.2.0 have no `schemaVersion` field and count as v1. |
+| 2 | Adds `decisions` and `nextDecisionId`. |
+
+A v1 file is upgraded in memory when it is read, with no decisions. The file on disk changes only on the next write, which saves it as v2 with every existing field kept. A file written by a newer version than the one installed is read-only: the tool and the board show it, but refuse to change it and ask you to update. Unknown fields are preserved on write. An older release that reads and rewrites a v2 file keeps the decisions, but does not enforce blocking.
 
 | Environment variable | Effect |
 | --- | --- |

@@ -3,6 +3,7 @@
  * event describing what the user did. Browser edits use the same guards as the tool.
  */
 import { randomBytes } from 'node:crypto';
+import { resolveDecision } from './decisions.ts';
 import { appendInbox, type InboxEvent } from './inbox.ts';
 import { applyOp, mutateTracker, type OpParams, type Tracker } from './store.ts';
 
@@ -11,7 +12,8 @@ export type WebAction =
   | { kind: 'reopen'; id: number }
   | { kind: 'drop'; id: number; reason: string }
   | { kind: 'comment'; id: number; text: string }
-  | { kind: 'add'; text: string; parent?: number };
+  | { kind: 'add'; text: string; parent?: number }
+  | { kind: 'decide'; id: number; chosen: string; rationale?: string };
 
 const MAX_TEXT = 2000;
 const USER_EVIDENCE = 'ticked by user in web UI';
@@ -52,15 +54,29 @@ export const parseWebAction = (body: unknown): WebAction | string => {
       if (input.parent !== undefined && parent === undefined) return 'invalid parent';
       return { kind: 'add', text, parent };
     }
+    case 'decide': {
+      const chosen = asText(input.chosen);
+      const rationale = input.rationale === undefined ? undefined : asText(input.rationale);
+      if (id === undefined || chosen === undefined) return 'id and chosen required';
+      if (input.rationale !== undefined && rationale === undefined) return 'invalid rationale';
+      return { kind: 'decide', id, chosen, rationale };
+    }
     default:
       return 'unknown action';
   }
 };
 
-const toOp = (action: WebAction): OpParams => {
+const toOp = (action: Exclude<WebAction, { kind: 'decide' }>): OpParams => {
   switch (action.kind) {
     case 'tick':
-      return { op: 'check', id: action.id, evidence: USER_EVIDENCE };
+      // The user is the authority on pending decisions, so a web tick never gets blocked.
+      return {
+        op: 'check',
+        id: action.id,
+        evidence: USER_EVIDENCE,
+        force: true,
+        reason: 'user ticked in web UI',
+      };
     case 'reopen':
       return { op: 'reopen', id: action.id };
     case 'drop':
@@ -74,7 +90,11 @@ const toOp = (action: WebAction): OpParams => {
 
 const shorten = (text: string): string => (text.length > 60 ? `${text.slice(0, 57)}...` : text);
 
-const describe = (action: WebAction, tracker: Tracker, itemId: number): string => {
+const describe = (
+  action: Exclude<WebAction, { kind: 'decide' }>,
+  tracker: Tracker,
+  itemId: number
+): string => {
   const item = tracker.items.find((candidate) => candidate.id === itemId);
   const label = `#${itemId} "${shorten(item?.text ?? '')}"`;
   switch (action.kind) {
@@ -91,12 +111,49 @@ const describe = (action: WebAction, tracker: Tracker, itemId: number): string =
   }
 };
 
+const newEventId = (): string => `${Date.now()}-${randomBytes(4).toString('hex')}`;
+
+/** Records the user's choice on a decision; the chosen option key or free text goes to the agent. */
+const handleDecide = (
+  dir: string,
+  trackerName: string,
+  action: Extract<WebAction, { kind: 'decide' }>
+): string | undefined => {
+  const { error, tracker } = mutateTracker(dir, trackerName, (current) =>
+    resolveDecision(current, {
+      id: action.id,
+      chosen: action.chosen,
+      decidedBy: 'user',
+      decidedVia: 'web-ui',
+      rationale: action.rationale,
+    })
+  );
+  if (error) return error;
+  const decision = tracker.decisions.find((candidate) => candidate.id === action.id);
+  const option = decision?.options.find((candidate) => candidate.key === action.chosen);
+  const answer = option
+    ? `${option.key} (${option.label})`
+    : `custom answer: ${shorten(action.chosen)}`;
+  const why = action.rationale ? `; rationale: ${shorten(action.rationale)}` : '';
+  appendInbox(dir, trackerName, {
+    id: newEventId(),
+    at: Date.now(),
+    kind: 'decide',
+    decisionId: action.id,
+    summary: `user decided d-${action.id} "${shorten(decision?.question ?? '')}" in the web UI: ${answer}${why}`,
+    // The agent is usually waiting on this answer, so it arrives mid-turn.
+    deliver: 'steer',
+  });
+  return undefined;
+};
+
 /** Applies the action and queues an inbox event. Returns an error string if nothing changed. */
 export const handleWebAction = (
   dir: string,
   trackerName: string,
   action: WebAction
 ): string | undefined => {
+  if (action.kind === 'decide') return handleDecide(dir, trackerName, action);
   const firstNewId = { value: 0 };
   const { error, tracker } = mutateTracker(dir, trackerName, (current) => {
     firstNewId.value = current.nextId;
@@ -108,7 +165,7 @@ export const handleWebAction = (
   if (error) return error;
   const itemId = action.kind === 'add' ? firstNewId.value : action.id;
   const event: InboxEvent = {
-    id: `${Date.now()}-${randomBytes(4).toString('hex')}`,
+    id: newEventId(),
     at: Date.now(),
     kind: action.kind,
     itemId,

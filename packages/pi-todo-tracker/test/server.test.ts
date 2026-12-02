@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { request } from 'node:http';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { askDecision } from '../extensions/todo-tracker/decisions.ts';
 import { claimPendingEvents } from '../extensions/todo-tracker/inbox.ts';
 import { isValidProjectKey, projectDirOf, projectKeyOf } from '../extensions/todo-tracker/paths.ts';
 import { registerProject } from '../extensions/todo-tracker/project.ts';
@@ -162,6 +163,38 @@ test('writes from any process reach SSE clients as <project key>/<tracker>', asy
   await sleep(400);
   controller.abort();
   assert.ok(events.join('').includes(`data: ${decodeURIComponent(keyB)}/main`), events.join('|'));
+});
+
+test('decisions are served with the tracker and resolved through POST', async () => {
+  const dir = projectDirOf(projectA);
+  mutateTracker(dir, 'main', (t) =>
+    askDecision(t, {
+      question: 'ship it?',
+      options: [
+        { key: 'A', label: 'yes' },
+        { key: 'B', label: 'no' },
+      ],
+      blocks: [1],
+    })
+  );
+  const served = JSON.parse((await get(`/api/p/${keyA}/tracker/main`)).text);
+  assert.equal(served.tracker.decisions[0].status, 'pending');
+  assert.equal(served.tracker.schemaVersion, 2);
+
+  const path = `/api/p/${keyA}/tracker/main/op`;
+  assert.equal(await post(path, { kind: 'decide', id: 1, chosen: 'A' }), 200);
+  assert.equal(await post(path, { kind: 'decide', id: 1, chosen: 'B' }), 400);
+  const decision = readTracker(dir, 'main')?.decisions[0];
+  assert.deepEqual([decision?.chosen, decision?.decidedVia], ['A', 'web-ui']);
+  assert.equal(claimPendingEvents(dir, 'main').filter((e) => e.kind === 'decide').length, 1);
+});
+
+test('the served page script parses and renders decisions', async () => {
+  const { text } = await get('/');
+  const script = text.split('<script>')[1].split('</script>')[0];
+  assert.doesNotThrow(() => new Function(script));
+  assert.match(script, /blocked by d-/);
+  assert.match(script, /kind:'decide'/);
 });
 
 test('concurrent processes elect one leader and share one URL', async () => {
