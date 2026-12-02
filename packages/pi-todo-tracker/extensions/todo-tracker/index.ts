@@ -448,10 +448,21 @@ export default function (pi: ExtensionAPI) {
       const [sub = 'open', name = ''] = args.trim().split(/\s+/);
       if (sub === 'use' || sub === 'new') {
         const error = bindTo(ctx, name, sub);
-        ctx.ui.notify(
-          error ? `tracker: ${error}` : `tracker: bound to ${name}`,
-          error ? 'error' : 'info'
-        );
+        if (error) {
+          ctx.ui.notify(`tracker: ${error}`, 'error');
+          return;
+        }
+        // Explicit binding starts or reuses the board so the widget shows its URL; restoring a
+        // binding on resume or reload deliberately does not.
+        try {
+          const url = await openServer(ctx);
+          ctx.ui.notify(`tracker: bound to ${bound}\n${url}`, 'info');
+        } catch {
+          ctx.ui.notify(
+            `tracker: bound to ${bound}; board server did not start, try /tt`,
+            'warning'
+          );
+        }
         return;
       }
       if (sub === 'where') {

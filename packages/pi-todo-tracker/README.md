@@ -27,7 +27,7 @@ Ask the agent to plan its work, then open the board:
 /tt                   print the URL of this tracker's page
 ```
 
-Binding is stored in the session, so `/resume` and `/reload` keep it.
+Binding is stored in the session, so `/resume` and `/reload` keep it. `/tt new` and `/tt use` also start (or reuse) the board server and print its URL; restoring a binding on `/resume` or `/reload` does not start it.
 
 ## Commands
 
