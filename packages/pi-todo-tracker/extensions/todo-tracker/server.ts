@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, type FSWatcher, mkdirSync, readFileSync, watch } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { handleWebAction, parseWebAction } from './actions.ts';
+import { packageVersion, SERVER_PROTOCOL } from './build.ts';
 import { PAGE } from './page.ts';
 import { projectDirForKey, projectsRoot, serverLockPath } from './paths.ts';
 import { listProjects, readProjectInfo } from './project.ts';
@@ -19,16 +20,19 @@ export interface RunningServer {
   stop: () => void;
 }
 
-interface Lock {
+export interface Lock {
   pid: number;
   port: number;
+  /** Absent in locks written by releases before decisions; read as protocol 1. */
+  protocol?: number;
+  version?: string;
 }
 
 /** Stable default so the bookmarked URL survives restarts; a random port is the fallback. */
 const DEFAULT_PORT = 7331;
 const MAX_BODY_BYTES = 16 * 1024;
 
-const readLock = (): Lock | undefined => {
+export const readLock = (): Lock | undefined => {
   try {
     return JSON.parse(readFileSync(serverLockPath(), 'utf8')) as Lock;
   } catch {
@@ -196,7 +200,12 @@ const startLeader = async (preferredPort: number): Promise<RunningServer> => {
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;
 
-  writeJsonAtomic(serverLockPath(), { pid: process.pid, port } satisfies Lock);
+  writeJsonAtomic(serverLockPath(), {
+    pid: process.pid,
+    port,
+    protocol: SERVER_PROTOCOL,
+    version: packageVersion(),
+  } satisfies Lock);
   const winner = readLock();
   if (winner && winner.pid !== process.pid && (await ping(winner.port))) {
     server.close();

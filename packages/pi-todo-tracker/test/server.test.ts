@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { SERVER_PROTOCOL } from '../extensions/todo-tracker/build.ts';
 import { askDecision } from '../extensions/todo-tracker/decisions.ts';
 import { claimPendingEvents } from '../extensions/todo-tracker/inbox.ts';
-import { isValidProjectKey, projectDirOf, projectKeyOf } from '../extensions/todo-tracker/paths.ts';
+import {
+  isValidProjectKey,
+  projectDirOf,
+  projectKeyOf,
+  serverLockPath,
+} from '../extensions/todo-tracker/paths.ts';
 import { registerProject } from '../extensions/todo-tracker/project.ts';
 import {
   ensureServer,
@@ -76,6 +83,13 @@ before(async () => {
 });
 
 after(() => server.stop());
+
+test('the leader records its protocol and version in the lock file', () => {
+  const lock = JSON.parse(readFileSync(serverLockPath(), 'utf8'));
+  assert.equal(lock.pid, process.pid);
+  assert.equal(lock.protocol, SERVER_PROTOCOL);
+  assert.match(lock.version, /^\d+\.\d+\.\d+/);
+});
 
 test('serves one page and a per-start token', async () => {
   assert.equal(token.length, 32);
