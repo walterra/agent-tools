@@ -250,6 +250,7 @@ export default function (pi: ExtensionAPI) {
     startTakeoverTimer(ctx);
     pi.appendEntry(BINDING_ENTRY, bindingOf(ctx.cwd, ref));
     bindSession(ref.dir, {
+      cwd: ctx.cwd,
       sessionId: ctx.sessionManager.getSessionId(),
       tracker: ref.name,
       label: sessionLabel(ctx),
@@ -292,6 +293,7 @@ export default function (pi: ExtensionAPI) {
       recordBranch(boundRef.dir, boundRef.name, currentBranch(ctx.cwd));
       registerProject(ctx.cwd);
       bindSession(boundRef.dir, {
+        cwd: ctx.cwd,
         sessionId: ctx.sessionManager.getSessionId(),
         tracker: boundRef.name,
         label: sessionLabel(ctx),

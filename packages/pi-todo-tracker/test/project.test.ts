@@ -101,3 +101,43 @@ test(
     assert.equal(linked?.branch, 'moved');
   }
 );
+
+test(
+  'a worktree with only a linked session counts as live and follows its branch',
+  { skip: !hasGit },
+  async () => {
+    const { listProjects, registerProject } = await import('../extensions/todo-tracker/project.ts');
+    const { bindSession, emptyTracker, saveTracker } = await import(
+      '../extensions/todo-tracker/store.ts'
+    );
+    const { projectDirOf } = await import('../extensions/todo-tracker/paths.ts');
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'todo-tracker-linked-')));
+    const repo = join(root, 'home');
+    mkdirSync(repo);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
+        cwd,
+        stdio: 'ignore',
+      });
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+    git(repo, 'worktree', 'add', '-q', join(root, 'away'), '-b', 'feature');
+    const away = join(root, 'away');
+    registerProject(repo);
+    registerProject(away);
+    saveTracker(projectDirOf(repo), 't', emptyTracker());
+    // The session runs in `away` but is recorded in the tracker's home folder.
+    bindSession(projectDirOf(repo), {
+      cwd: away,
+      sessionId: 's',
+      tracker: 't',
+      label: 'x (from away)',
+      pid: process.pid,
+      at: Date.now(),
+    });
+    git(away, 'checkout', '-q', '-b', 'moved');
+    const linked = listProjects().find((p) => p.cwd === away);
+    assert.equal(linked?.live, true);
+    assert.equal(linked?.branch, 'moved');
+  }
+);

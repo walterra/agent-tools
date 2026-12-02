@@ -98,11 +98,16 @@ export const listProjects = (): ProjectListing[] => {
   } catch {
     return [];
   }
+  const liveCwds = new Set(
+    keys.flatMap((key) => readBindings(join(projectsRoot(), key)).flatMap((b) => b.cwd ?? []))
+  );
   return keys.flatMap((key) => {
     const dir = join(projectsRoot(), key);
     const stored = readProjectInfo(dir);
     if (!stored) return [];
-    const live = readBindings(dir).length > 0;
+    // A session bound to another worktree's tracker is recorded in that tracker's folder, so
+    // its own directory counts as live through the cwd stored in the binding.
+    const live = readBindings(dir).length > 0 || liveCwds.has(stored.cwd);
     const info = refreshProjectInfo(stored, live);
     return [
       {

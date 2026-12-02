@@ -72,6 +72,8 @@ export interface Binding {
   label: string;
   pid: number;
   at: number;
+  /** The session's own directory; differs from the tracker's folder when bound across worktrees. */
+  cwd?: string;
 }
 
 export interface TrackerSummary {
