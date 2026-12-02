@@ -98,6 +98,8 @@ The server listens on `127.0.0.1`, by default port 7331. If that port is taken i
 - **Tracker page.** Pending decisions sit above the list. Items they block show `blocked by d-N`. Click a checkbox to tick or reopen. Hover an item for `comment`, `drop` and `+child`. The box at the bottom adds an item. Items you add are marked `(user)`.
 - **Live.** The page follows file changes, so edits from any session or from another browser tab show up without refresh.
 
+**Upgrading.** Every pi process loads the extension once, so a long-lived session that became the leader keeps serving the page it started with, even after you update the package. The server records a protocol number in `server.json`. A session running a newer build shows `warning: board server runs older code ... /reload session <label> in <directory>` in its widget and in `/tt`. `/reload` that session (or end it) and a bound session starts the server again with the new code.
+
 One server serves all projects. The first pi process that needs it becomes the leader. Other processes reuse its URL. If the leader's session ends, any session bound to a tracker starts the server again on the same port within about five seconds.
 
 ## Where data lives

@@ -18,6 +18,7 @@ import {
 } from './decisions.ts';
 import { DIGEST_ENTRY, digestToInject, RULES } from './digest.ts';
 import { claimPendingEvents, inboxFileName } from './inbox.ts';
+import { describeOutdatedLeader, outdatedLeader } from './leader.ts';
 import { projectDirOf, projectKeyOf } from './paths.ts';
 import { registerProject } from './project.ts';
 import { ensureServer, isServerWanted, type RunningServer } from './server.ts';
@@ -143,9 +144,11 @@ export default function (pi: ExtensionAPI) {
     const pending = tracker.decisions.filter((decision) => decision.status === 'pending').length;
     const pendingNote =
       pending > 0 ? `, ${pending} decision${pending === 1 ? '' : 's'} pending` : '';
+    const leader = outdatedLeader();
     ctx.ui.setWidget(WIDGET_ID, [
       `tracker ${bound} ${done}/${tracker.items.length} done${pendingNote}${url}`,
       ...openLines.slice(0, 6),
+      ...(leader ? [`warning: ${describeOutdatedLeader(leader)}`] : []),
     ]);
   };
 
@@ -395,7 +398,11 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       const url = await openServer(ctx);
-      ctx.ui.notify(`tracker: ${url}`, 'info');
+      const leader = outdatedLeader();
+      ctx.ui.notify(
+        leader ? `tracker: ${url}\nwarning: ${describeOutdatedLeader(leader)}` : `tracker: ${url}`,
+        leader ? 'warning' : 'info'
+      );
     },
   };
   for (const commandName of COMMAND_NAMES) pi.registerCommand(commandName, todoTrackerCommand);

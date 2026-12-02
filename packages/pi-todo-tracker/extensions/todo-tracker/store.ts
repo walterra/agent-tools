@@ -180,7 +180,7 @@ export const mutateTracker = (
   return { tracker };
 };
 
-const isAlive = (pid: number): boolean => {
+export const isAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
     return true;
