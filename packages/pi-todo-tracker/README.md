@@ -27,7 +27,7 @@ Ask the agent to plan its work, then open the board:
 /tt                   print the URL of this tracker's page
 ```
 
-Binding is stored in the session, so `/resume` and `/reload` keep it.
+Binding is stored in the session, so `/resume` and `/reload` keep it. `/tt new` and `/tt use` also start (or reuse) the board server and print its URL; restoring a binding on `/resume` or `/reload` does not start it.
 
 ## Commands
 
@@ -37,7 +37,8 @@ Binding is stored in the session, so `/resume` and `/reload` keep it.
 | --- | --- |
 | `/tt` or `/tt open` | Start or reuse the web server, show this tracker's URL |
 | `/tt new <name>` | Create a tracker and bind this session to it |
-| `/tt use <name>` | Bind this session to an existing tracker |
+| `/tt use <name>` | Bind this session to an existing tracker. A name not found here binds to a unique match in another worktree of the same repo |
+| `/tt use <worktree>/<name>` | Bind to a tracker in another worktree of the same repo, picked by directory name |
 | `/tt list` | List this directory's trackers, with live sessions |
 | `/tt where` | Show the directory holding this project's data |
 
@@ -90,11 +91,20 @@ d-1 [pending] scope of work? blocks #2
 - **Digest.** The open items (children under their parents, at most 15 lines), pending decisions with their options, and unconfirmed assumptions go in as a hidden message, but only when they differ from the last digest still in the context. Compaction, `/resume` and branching therefore need no extra handling.
 - **Events.** Browser actions arrive as `tracker <name>: user …` messages. Comments and decisions are delivered right after the current tool calls and start a turn if the agent is idle. Ticks, drops, reopens and new items wait for the next turn and never start one. Events that arrived while no session was bound are delivered on the next bind, without starting a turn.
 
+### Branches that move between worktrees
+
+A tracker stays in the folder of the worktree where it was created. When a branch moves to another worktree, bind its tracker by reference: `/tt use <worktree>/<name>`, or just `/tt use <name>` when only one other worktree has that name. Tab completion lists trackers recorded on your current branch first, then this directory's others, then `worktree/name` entries from sibling worktrees.
+
+- Nothing is copied. Both worktrees read and write the same file, so there is one tracker and no divergence.
+- The session remembers the reference, so `/resume` and `/reload` keep it. If the other worktree's tracker is gone, the session starts unbound and says so.
+- The board shows the tracker under its home worktree. A session bound from another worktree appears as `<label> (from <worktree>)`.
+- Only worktrees of the same repository are offered, and names and folders are validated, so a session cannot bind an arbitrary folder.
+
 ## The web board
 
 The server listens on `127.0.0.1`, by default port 7331. If that port is taken it falls back to a free one and remembers it.
 
-- **Index.** Repository → worktree (branch) → trackers, with progress and the labels of live sessions. Projects without a live session sit under "inactive". There is a filter box.
+- **Index.** Repository → worktree → trackers, with progress and the labels of live sessions. The repository name comes from `origin`, the worktree title is the directory name (tagged `main checkout` for the one holding `.git`), and a badge shows its branch, kept current while a session is live. A tracker recorded on a different branch than its worktree's shows `on branch <name>`. Projects without a live session sit under "inactive". There is a filter box.
 - **Tracker page.** Pending decisions sit above the list. Items they block show `blocked by d-N`. Click a checkbox to tick or reopen. Hover an item for `comment`, `drop` and `+child`. The box at the bottom adds an item. Items you add are marked `(user)`.
 - **Live.** The page follows file changes, so edits from any session or from another browser tab show up without refresh.
 
@@ -109,13 +119,14 @@ One server serves all projects. The first pi process that needs it becomes the l
   server.json                         {pid, port} of the running server
   projects/--Users-me-dev-repo--/     one directory per working directory
     .project.json                     repo, branch, last seen
+
     my-task.json                      one file per tracker
     my-task.inbox.jsonl               browser events waiting for the agent
     .bindings.json                    live sessions per tracker
     .claims/                          one marker per delivered event
 ```
 
-Directory names follow pi's session directory naming. Each working directory has its own set of trackers, so two worktrees of one repo do not share trackers. Moving or renaming a directory leaves its trackers under the old name.
+Directory names follow pi's session directory naming. Each working directory has its own set of trackers. Another worktree of the same repo can bind one by reference (see above). Moving or renaming a directory leaves its trackers under the old name.
 
 ### Schema versions
 
@@ -125,8 +136,9 @@ Tracker files carry a `schemaVersion`.
 | --- | --- |
 | 1 | Items only. Files from releases before 0.2.0 have no `schemaVersion` field and count as v1. |
 | 2 | Adds `decisions` and `nextDecisionId`. |
+| 3 | Adds the optional `branch` the tracker was created or last bound on. |
 
-A v1 file is upgraded in memory when it is read, with no decisions. The file on disk changes only on the next write, which saves it as v2 with every existing field kept. A file written by a newer version than the one installed is read-only: the tool and the board show it, but refuse to change it and ask you to update. Unknown fields are preserved on write. An older release that reads and rewrites a v2 file keeps the decisions, but does not enforce blocking.
+A v1 file is upgraded in memory when it is read, with no decisions. The file on disk changes only on the next write, which saves it as v3 with every existing field kept. Version 2 files migrate the same way, with no `branch` until the next bind. A file written by a newer version than the one installed is read-only: the tool and the board show it, but refuse to change it and ask you to update. Unknown fields are preserved on write. An older release that reads and rewrites a v2 file keeps the decisions, but does not enforce blocking. A release from before v3 treats a v3 file as read-only and asks you to update, so update every machine and session that shares the data root together.
 
 | Environment variable | Effect |
 | --- | --- |

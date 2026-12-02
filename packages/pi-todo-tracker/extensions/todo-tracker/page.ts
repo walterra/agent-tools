@@ -9,7 +9,7 @@ small{color:#666}a{color:inherit}
 .card:hover{background:#f6f6f6}progress{width:100%;height:8px}
 button{font:inherit;border:0;background:none;cursor:pointer;padding:0 .15em;color:inherit}
 .ctl{opacity:0;font-size:12px;color:#06c}.ctl button{color:#06c}li:hover .ctl{opacity:1}
-form{margin-top:1.2em}.repo{margin:1.4em 0}.repo h3{margin:.2em 0}.wt{margin:.8em 0 .8em 1em;padding-left:.8em;border-left:3px solid #ddd}details{margin-top:1.5em}input{font:inherit;width:70%;padding:.3em}
+form{margin-top:1.2em}.badge{font-size:.75em;background:#eef;border-radius:3px;padding:0 .4em;font-weight:normal}.repo{margin:1.4em 0}.repo h3{margin:.2em 0}.wt{margin:.8em 0 .8em 1em;padding-left:.8em;border-left:3px solid #ddd}details{margin-top:1.5em}input{font:inherit;width:70%;padding:.3em}
 .dec{border:1px solid #e0b000;background:#fffbea;border-radius:8px;padding:.7em 1em;margin:.8em 0}
 .dec h4{margin:.1em 0 .4em}.opt{display:block;margin:.35em 0;cursor:pointer}.opt input{width:auto}.rec{color:#2a7}.pro{color:#2a7}.con{color:#a40}
 .warn{color:#a40}.blocked{color:#a40;font-size:12px}.dec input[type=text]{width:90%;margin:.3em 0}.dec button.go{border:1px solid #06c;color:#06c;border-radius:6px;padding:.2em .8em}
@@ -26,12 +26,12 @@ function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp
 function sessions(list){return list.length?' <small>session: '+list.map(esc).join(', ')+'</small>':' <small>no live session</small>'}
 function trackerCard(project,t){
   return '<a class=card href="/p/'+encodeURIComponent(project.key)+'/t/'+encodeURIComponent(t.name)+'"><b>'+esc(t.name)+'</b> <small>'+t.done+'/'+t.total+' done</small>'
-    +sessions(t.sessions)+'<br><progress max='+Math.max(t.total,1)+' value='+t.done+'></progress></a>';
+    +(t.branch&&t.branch!==project.branch?' <small>on branch '+esc(t.branch)+'</small>':'')+sessions(t.sessions)+'<br><progress max='+Math.max(t.total,1)+' value='+t.done+'></progress></a>';
 }
 function projectBlock(project){
-  var label=project.branch||project.cwd.split('/').pop();
+  var label=esc(project.worktree)+(project.mainCheckout?' <span class=badge>main checkout</span>':'')+(project.branch?' <span class=badge>'+esc(project.branch)+'</span>':'');
   var cards=project.trackers.map(function(t){return trackerCard(project,t)}).join('')||'<small>no trackers</small>';
-  return '<div class=wt><b>'+esc(label)+'</b> <small title="'+esc(project.cwd)+'">'+esc(project.cwd)+(project.cwdExists?'':' (directory gone)')+'</small>'+cards+'</div>';
+  return '<div class=wt><b>'+label+'</b> <small title="'+esc(project.cwd)+'">'+esc(project.cwd)+(project.cwdExists?'':' (directory gone)')+'</small> '+cards+'</div>';
 }
 function groupBlock(group){
   return '<div class=repo><h3>'+esc(group.repo)+'</h3>'+group.projects.map(projectBlock).join('')+'</div>';
@@ -105,7 +105,7 @@ async function drawTracker(){
   DECISIONS=r.tracker.decisions||[];
   var pending=DECISIONS.filter(function(d){return d.status==='pending'}).length;
   var done=items.filter(function(i){return i.status!=='open'}).length;
-  var where=r.project?esc(r.project.repo)+(r.project.branch?' / '+esc(r.project.branch):'')+' / ':'';
+  var where=r.project?esc(r.project.repo)+' / '+esc(r.project.cwd.split('/').pop())+(r.project.branch?' <span class=badge>'+esc(r.project.branch)+'</span>':'')+' / ':'';
   document.getElementById('title').innerHTML='<a href="/">&larr;</a> '+where+esc(trackerName)+' <small>'+done+'/'+items.length+' done'+(pending?', '+pending+' decision'+(pending===1?'':'s')+' pending':'')+'</small>'+sessions(r.sessions);
   var ord=items.filter(function(i){return i.parent==null}).reduce(function(acc,i){
     return acc.concat([i],items.filter(function(c){return c.parent===i.id}))},[]);

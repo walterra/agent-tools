@@ -5,8 +5,11 @@
  */
 import { readFileSync } from 'node:fs';
 
-/** 1 = releases before decisions (the lock file has no protocol field). 2 = decisions. */
-export const SERVER_PROTOCOL = 2;
+/**
+ * 1 = releases before decisions (the lock file has no protocol field). 2 = decisions.
+ * 3 = trackers bound across worktrees: schema v3, repo and worktree labels, live branch.
+ */
+export const SERVER_PROTOCOL = 3;
 
 export const packageVersion = (): string => {
   try {

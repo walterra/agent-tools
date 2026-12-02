@@ -50,8 +50,10 @@ export interface Decision {
  * v1: items only, no schemaVersion field (all files written before decisions existed).
  * v2: adds decisions and nextDecisionId. Purely additive, so a v1-only build that reads and
  * rewrites a v2 file keeps the new fields intact.
+ * v3: adds the optional branch the tracker was last bound on, so a branch that moves to another
+ * worktree finds its tracker. Purely additive; v2 files migrate in memory on read.
  */
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export interface Tracker {
   schemaVersion: number;
@@ -60,6 +62,8 @@ export interface Tracker {
   decisions: Decision[];
   nextDecisionId: number;
   updatedAt: number;
+  /** Branch checked out when the tracker was created or last bound; absent outside git. */
+  branch?: string;
 }
 
 export interface Binding {
@@ -68,6 +72,8 @@ export interface Binding {
   label: string;
   pid: number;
   at: number;
+  /** The session's own directory; differs from the tracker's folder when bound across worktrees. */
+  cwd?: string;
 }
 
 export interface TrackerSummary {
@@ -76,6 +82,7 @@ export interface TrackerSummary {
   done: number;
   updatedAt: number;
   sessions: string[];
+  branch?: string;
 }
 
 export interface OpParams {
@@ -231,10 +238,19 @@ export const listTrackers = (dir: string): TrackerSummary[] => {
           sessions: bindings
             .filter((binding) => binding.tracker === name)
             .map((binding) => binding.label),
+          branch: tracker.branch,
         },
       ];
     })
     .sort((a, b) => b.updatedAt - a.updatedAt);
+};
+
+/** Stores the branch a tracker was bound on; skips the write when nothing changes. */
+export const recordBranch = (dir: string, name: string, branch: string | undefined): void => {
+  if (!branch) return;
+  const tracker = readTracker(dir, name);
+  if (!tracker || isReadOnly(tracker) || tracker.branch === branch) return;
+  saveTracker(dir, name, { ...tracker, branch });
 };
 
 /** Top-level items in order, each followed by its children. */
