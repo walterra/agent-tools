@@ -31,7 +31,7 @@ function trackerCard(project,t){
 function projectBlock(project){
   var label=esc(project.worktree)+(project.mainCheckout?' <span class=badge>main checkout</span>':'')+(project.branch?' <span class=badge>'+esc(project.branch)+'</span>':'');
   var cards=project.trackers.map(function(t){return trackerCard(project,t)}).join('')||'<small>no trackers</small>';
-  return '<div class=wt><b>'+label+'</b> <small title="'+esc(project.cwd)+'">'+esc(project.cwd)+(project.cwdExists?'':' (directory gone)')+'</small>'+cards+'</div>';
+  return '<div class=wt><b>'+label+'</b> <small title="'+esc(project.cwd)+'">'+esc(project.cwd)+(project.cwdExists?'':' (directory gone)')+'</small> '+cards+'</div>';
 }
 function groupBlock(group){
   return '<div class=repo><h3>'+esc(group.repo)+'</h3>'+group.projects.map(projectBlock).join('')+'</div>';
