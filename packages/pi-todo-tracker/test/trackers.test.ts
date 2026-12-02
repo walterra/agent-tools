@@ -5,6 +5,7 @@ import { projectDirOf, projectKeyOf } from '../extensions/todo-tracker/paths.ts'
 import { emptyTracker, saveTracker, writeJsonAtomic } from '../extensions/todo-tracker/store.ts';
 import {
   bindingOf,
+  completeUse,
   findSiblingTrackers,
   qualifiedName,
   refFromBinding,
@@ -98,4 +99,15 @@ test('use: unknown, foreign-repo and ambiguous names return errors', () => {
   assert.ok('error' in ambiguous && /several worktrees/.test(ambiguous.error));
   assert.match(ambiguous.error, /kibana-a\/travel/);
   assert.match(ambiguous.error, /kibana-c\/travel/);
+});
+
+test('completeUse lists own trackers first, then qualified sibling trackers', () => {
+  const all = completeUse({ cwd: here, repoRoot: REPO, prefix: '' });
+  assert.deepEqual(all.slice(0, 2).sort(), ['local', 'shared']);
+  assert.ok(all.slice(2).includes('kibana-a/shared'));
+  assert.ok(all.slice(2).includes('kibana-a/travel'));
+  assert.deepEqual(completeUse({ cwd: here, repoRoot: REPO, prefix: 'kibana-a/t' }), [
+    'kibana-a/travel',
+  ]);
+  assert.equal(completeUse({ cwd: here, repoRoot: REPO, prefix: '' }).includes('secret'), false);
 });

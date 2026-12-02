@@ -6,7 +6,7 @@
 import { basename } from 'node:path';
 import { isValidProjectKey, projectDirForKey, projectDirOf, projectKeyOf } from './paths.ts';
 import { listProjects } from './project.ts';
-import { isValidName, readTracker } from './store.ts';
+import { isValidName, listTrackers, readTracker } from './store.ts';
 
 /** What a session stores to remember its tracker. A missing key means the session's own cwd. */
 export interface BindingRef {
@@ -110,4 +110,17 @@ export const resolveUse = (params: {
   if (matches.length > 1)
     return { error: `"${worktree}" matches several worktrees; rename or use a plain name` };
   return { error: `tracker "${input}" not found in this repository's worktrees` };
+};
+
+/** Completions for /tt use: this directory's trackers, then "worktree/name" for siblings. */
+export const completeUse = (params: {
+  cwd: string;
+  repoRoot: string;
+  prefix: string;
+}): string[] => {
+  const { cwd, repoRoot, prefix } = params;
+  const ownDir = projectDirOf(cwd);
+  const own = listTrackers(ownDir).map((tracker) => tracker.name);
+  const siblings = findSiblingTrackers({ cwd, repoRoot }).map(qualifiedName);
+  return [...own, ...siblings].filter((value) => value.startsWith(prefix));
 };

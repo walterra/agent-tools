@@ -20,7 +20,7 @@ import { DIGEST_ENTRY, digestToInject, RULES } from './digest.ts';
 import { claimPendingEvents, inboxFileName } from './inbox.ts';
 import { describeOutdatedLeader, outdatedLeader } from './leader.ts';
 import { projectDirOf, projectKeyOf } from './paths.ts';
-import { registerProject } from './project.ts';
+import { describeProject, registerProject } from './project.ts';
 import { ensureServer, isServerWanted, type RunningServer } from './server.ts';
 import {
   applyOp,
@@ -36,6 +36,16 @@ import {
   type Tracker,
   unbindSession,
 } from './store.ts';
+import {
+  type BindingRef,
+  bindingOf,
+  completeUse,
+  localRef,
+  refFromBinding,
+  resolveUse,
+  type TrackerRef,
+  trackerExists,
+} from './trackers.ts';
 
 const BINDING_ENTRY = 'tracker-binding';
 const TOOL_NAME = 'todo_tracker';
@@ -110,11 +120,13 @@ const renderAll = (tracker: Tracker): string => {
 interface BindingEntry {
   type?: string;
   customType?: string;
-  data?: { name?: string };
+  data?: BindingRef;
 }
 
 export default function (pi: ExtensionAPI) {
   let bound: string | undefined;
+  /** Where the bound tracker lives; differs from the session's own folder after /tt use <worktree>/<name>. */
+  let boundRef: TrackerRef | undefined;
   let latestCtx: ExtensionContext | undefined;
   let fileWatcher: FSWatcher | undefined;
   let widgetTimer: NodeJS.Timeout | undefined;
@@ -122,13 +134,26 @@ export default function (pi: ExtensionAPI) {
   let takeoverTimer: NodeJS.Timeout | undefined;
 
   /** Project data directory for this session's working directory. */
-  const dirOf = (ctx: ExtensionContext): string => projectDirOf(ctx.cwd);
+  const ownDirOf = (ctx: ExtensionContext): string => projectDirOf(ctx.cwd);
+
+  /** Folder of the bound tracker, else the session's own folder. */
+  const dirOf = (ctx: ExtensionContext): string => boundRef?.dir ?? ownDirOf(ctx);
+
+  /** Resolving a repo root runs git, so it is done once per directory. */
+  const repoRoots = new Map<string, string>();
+  const repoRootOf = (cwd: string): string => {
+    const known = repoRoots.get(cwd);
+    if (known) return known;
+    const root = describeProject(cwd).repoRoot;
+    repoRoots.set(cwd, root);
+    return root;
+  };
 
   const sessionLabel = (ctx: ExtensionContext): string =>
     pi.getSessionName() ?? ctx.sessionManager.getSessionId().slice(0, 8);
 
-  const trackerUrl = (ctx: ExtensionContext, base: string): string =>
-    bound ? `${base}/p/${encodeURIComponent(projectKeyOf(ctx.cwd))}/t/${bound}` : base;
+  const trackerUrl = (base: string): string =>
+    boundRef ? `${base}/p/${encodeURIComponent(boundRef.key)}/t/${boundRef.name}` : base;
 
   const updateWidget = (ctx: ExtensionContext): void => {
     if (!bound) {
@@ -139,7 +164,7 @@ export default function (pi: ExtensionAPI) {
     }
     const tracker = readTracker(dirOf(ctx), bound) ?? emptyTracker();
     const done = tracker.items.filter((item) => item.status !== 'open').length;
-    const url = server ? ` - ${trackerUrl(ctx, server.url)}` : '';
+    const url = server ? ` - ${trackerUrl(server.url)}` : '';
     const openLines = renderLines(tracker).filter((line) => line.trimStart().startsWith('[ ]'));
     const pending = tracker.decisions.filter((decision) => decision.status === 'pending').length;
     const pendingNote =
@@ -193,21 +218,32 @@ export default function (pi: ExtensionAPI) {
     });
   };
 
-  const bindTo = (ctx: ExtensionContext, name: string, mode: 'use' | 'new'): string | undefined => {
-    if (!isValidName(name)) return `invalid name "${name}": use a-z, 0-9, - and _ (max 48 chars)`;
-    const exists = readTracker(dirOf(ctx), name) !== undefined;
-    if (mode === 'use' && !exists)
-      return `tracker "${name}" not found; /todo-tracker new ${name} creates it`;
-    if (mode === 'new' && exists)
-      return `tracker "${name}" exists; /todo-tracker use ${name} binds to it`;
-    if (mode === 'new') saveTracker(dirOf(ctx), name, emptyTracker());
-    bound = name;
+  const bindTo = (
+    ctx: ExtensionContext,
+    input: string,
+    mode: 'use' | 'new'
+  ): string | undefined => {
+    let ref: TrackerRef;
+    if (mode === 'new') {
+      if (!isValidName(input))
+        return `invalid name "${input}": use a-z, 0-9, - and _ (max 48 chars)`;
+      ref = localRef(ctx.cwd, input);
+      if (trackerExists(ref))
+        return `tracker "${input}" exists; /todo-tracker use ${input} binds to it`;
+      saveTracker(ref.dir, ref.name, emptyTracker());
+    } else {
+      const resolved = resolveUse({ cwd: ctx.cwd, repoRoot: repoRootOf(ctx.cwd), input });
+      if ('error' in resolved) return resolved.error;
+      ref = resolved.ref;
+    }
+    bound = ref.name;
+    boundRef = ref;
     registerProject(ctx.cwd);
     startTakeoverTimer(ctx);
-    pi.appendEntry(BINDING_ENTRY, { name });
-    bindSession(dirOf(ctx), {
+    pi.appendEntry(BINDING_ENTRY, bindingOf(ctx.cwd, ref));
+    bindSession(ref.dir, {
       sessionId: ctx.sessionManager.getSessionId(),
-      tracker: name,
+      tracker: ref.name,
       label: sessionLabel(ctx),
       pid: process.pid,
       at: Date.now(),
@@ -220,6 +256,8 @@ export default function (pi: ExtensionAPI) {
 
   const restoreBinding = (ctx: ExtensionContext): void => {
     bound = undefined;
+    boundRef = undefined;
+    let saved: BindingRef | undefined;
     for (const entry of ctx.sessionManager.getBranch()) {
       const candidate = entry as BindingEntry;
       if (
@@ -227,15 +265,26 @@ export default function (pi: ExtensionAPI) {
         candidate.customType === BINDING_ENTRY &&
         candidate.data?.name
       ) {
-        bound = candidate.data.name;
+        saved = candidate.data;
       }
     }
-    if (bound && readTracker(dirOf(ctx), bound) === undefined) bound = undefined;
-    if (bound) {
+    if (saved) {
+      const ref = refFromBinding(ctx.cwd, saved);
+      if (ref && trackerExists(ref)) {
+        bound = ref.name;
+        boundRef = ref;
+      } else if (saved.key !== undefined && saved.key !== projectKeyOf(ctx.cwd)) {
+        ctx.ui.notify(
+          `tracker: "${saved.name}" in another worktree is gone; session is unbound`,
+          'warning'
+        );
+      }
+    }
+    if (boundRef) {
       registerProject(ctx.cwd);
-      bindSession(dirOf(ctx), {
+      bindSession(boundRef.dir, {
         sessionId: ctx.sessionManager.getSessionId(),
-        tracker: bound,
+        tracker: boundRef.name,
         label: sessionLabel(ctx),
         pid: process.pid,
         at: Date.now(),
@@ -280,7 +329,7 @@ export default function (pi: ExtensionAPI) {
     server = await ensureServer();
     startTakeoverTimer(ctx);
     updateWidget(ctx);
-    return trackerUrl(ctx, server.url);
+    return trackerUrl(server.url);
   };
 
   pi.on('session_start', async (_event, ctx) => {
@@ -329,7 +378,7 @@ export default function (pi: ExtensionAPI) {
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       latestCtx = ctx;
       if (!bound) {
-        const existing = listTrackers(dirOf(ctx)).map((tracker) => tracker.name);
+        const existing = listTrackers(ownDirOf(ctx)).map((tracker) => tracker.name);
         if (existing.length > 0) {
           const text = `error: no tracker bound to this session. Ask the user to run /todo-tracker use <name> (existing: ${existing.join(', ')}) or /todo-tracker new <name>.`;
           return { content: [{ type: 'text', text }], details: { error: 'unbound' } };
@@ -364,7 +413,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   const todoTrackerCommand: Parameters<ExtensionAPI['registerCommand']>[1] = {
-    description: 'Todo tracker web UI and binding: [open] | use <name> | new <name> | list | where',
+    description:
+      'Todo tracker web UI and binding: [open] | use [worktree/]<name> | new <name> | list | where',
     getArgumentCompletions: (prefix: string) => {
       const [first, second] = prefix.split(/\s+/);
       if (second === undefined) {
@@ -373,9 +423,11 @@ export default function (pi: ExtensionAPI) {
           .map((sub) => ({ value: sub, label: sub }));
       }
       if (first !== 'use') return null;
-      return listTrackers(projectDirOf(process.cwd()))
-        .filter((tracker) => tracker.name.startsWith(second))
-        .map((tracker) => ({ value: `use ${tracker.name}`, label: tracker.name }));
+      const cwd = process.cwd();
+      return completeUse({ cwd, repoRoot: repoRootOf(cwd), prefix: second }).map((name) => ({
+        value: `use ${name}`,
+        label: name,
+      }));
     },
     handler: async (args, ctx) => {
       latestCtx = ctx;
@@ -393,7 +445,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       if (sub === 'list') {
-        const lines = listTrackers(dirOf(ctx)).map((tracker) => {
+        const lines = listTrackers(ownDirOf(ctx)).map((tracker) => {
           const marker = tracker.name === bound ? '*' : ' ';
           const live = tracker.sessions.length ? ` [${tracker.sessions.join(', ')}]` : '';
           return `${marker} ${tracker.name} ${tracker.done}/${tracker.total}${live}`;
