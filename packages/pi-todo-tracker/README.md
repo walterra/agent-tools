@@ -86,7 +86,7 @@ d-1 [pending] scope of work? blocks #2
 
 ## What the agent sees
 
-- **Rules.** A short block is appended to the system prompt on every run: use the tool instead of re-printing the list, `check` only with verified evidence, split partial work, ask with `decide.ask` instead of deciding for you, `(optional)` instead of deleting, a `next:` list at the end. The text is constant, so prompt caching is unaffected.
+- **Rules.** A short block is appended to the system prompt on every run: use the tool instead of re-printing the list, `check` only with verified evidence, split partial work, ask with `decide.ask` instead of deciding for you, `(optional)` instead of deleting, finish requested work before replying, and a `next:` list only for unrequested follow-ups. The text is constant, so prompt caching is unaffected.
 - **Digest.** The open items (children under their parents, at most 15 lines), pending decisions with their options, and unconfirmed assumptions go in as a hidden message, but only when they differ from the last digest still in the context. Compaction, `/resume` and branching therefore need no extra handling.
 - **Events.** Browser actions arrive as `tracker <name>: user …` messages. Comments and decisions are delivered right after the current tool calls and start a turn if the agent is idle. Ticks, drops, reopens and new items wait for the next turn and never start one. Events that arrived while no session was bound are delivered on the next bind, without starting a turn.
 

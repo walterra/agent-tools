@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { askDecision, resolveDecision } from '../extensions/todo-tracker/decisions.ts';
 import {
+  DECISION_REMINDER,
   DIGEST_ENTRY,
   digestToInject,
   formatDigest,
   lastDigestIn,
   MAX_DIGEST_ITEMS,
+  PLAN_NUDGE,
   RULES,
 } from '../extensions/todo-tracker/digest.ts';
 import { applyOp, emptyTracker } from '../extensions/todo-tracker/store.ts';
@@ -15,12 +17,20 @@ test('rules name the todo_tracker tool', () => {
   assert.match(RULES, /todo_tracker/);
 });
 
+test('rules declare decide.ask precedence', () => {
+  assert.match(RULES, /PRECEDENCE/);
+  assert.match(RULES, /decide\.ask/);
+});
+
 test('empty tracker has no digest; all done says so', () => {
   assert.equal(formatDigest('x', emptyTracker()), undefined);
   const tracker = emptyTracker();
   applyOp(tracker, { op: 'add', text: 'a' });
   applyOp(tracker, { op: 'check', id: 1, evidence: 'e' });
-  assert.equal(formatDigest('x', tracker), 'tracker x: 1/1 done; no open items');
+  assert.equal(
+    formatDigest('x', tracker),
+    `tracker x: 1/1 done; no open items\n${PLAN_NUDGE}\n${DECISION_REMINDER}`
+  );
 });
 
 test('digest lists open items only, children under open parents', () => {
@@ -38,8 +48,9 @@ test('digest is capped and says how many are hidden', () => {
   const tracker = emptyTracker();
   for (let i = 0; i < MAX_DIGEST_ITEMS + 5; i++) applyOp(tracker, { op: 'add', text: `item ${i}` });
   const lines = (formatDigest('n', tracker) ?? '').split('\n');
-  assert.equal(lines.length, 1 + MAX_DIGEST_ITEMS + 1);
-  assert.match(lines.at(-1) ?? '', /5 more open \(use todo_tracker op=list\)/);
+  assert.equal(lines.length, 1 + MAX_DIGEST_ITEMS + 2);
+  assert.equal(lines.at(-1), DECISION_REMINDER);
+  assert.match(lines.at(-2) ?? '', /5 more open \(use todo_tracker op=list\)/);
 });
 
 test('digest is injected only when the context lacks the same one', () => {
@@ -89,4 +100,15 @@ test('a tracker with only decisions still gets a digest', () => {
     ],
   });
   assert.match(formatDigest('x', tracker) ?? '', /d-1 \[pending\]/);
+});
+
+test('bound empty tracker digest tells the agent to plan into it', () => {
+  const digest = digestToInject('n', emptyTracker(), []) ?? '';
+  assert.match(digest, /^tracker n: 0\/0 done/);
+  assert.ok(digest.includes(PLAN_NUDGE));
+});
+
+test('rules forbid listing requested work under next', () => {
+  assert.match(RULES, /Complete all work the user already requested/);
+  assert.match(PLAN_NUDGE, /do not end a turn while requested items remain open/);
 });
