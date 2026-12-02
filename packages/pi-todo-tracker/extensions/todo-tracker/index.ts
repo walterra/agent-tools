@@ -321,6 +321,10 @@ export default function (pi: ExtensionAPI) {
       'Items cannot be deleted or reordered. check only for work executed and verified this session. ' +
       'The tracker is chosen by the user with /todo-tracker use|new; the tool has no name parameter.',
     promptSnippet: `Keep the task checklist in the ${TOOL_NAME} tool instead of re-printing it in replies`,
+    promptGuidelines: [
+      `Use ${TOOL_NAME} add to record the planned steps before starting any multi-step task while a tracker is bound; the user bound it to have the work tracked, so do not wait to be asked.`,
+      `Use ${TOOL_NAME} decide.ask for every question that asks the user to choose, confirm a default, or resolve ambiguity while a tracker is bound; do not ask in chat text or use decision-required blocks.`,
+    ],
     parameters: Params,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       latestCtx = ctx;
