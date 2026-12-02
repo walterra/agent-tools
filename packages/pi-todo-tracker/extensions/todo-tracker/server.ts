@@ -11,7 +11,7 @@ import { handleWebAction, parseWebAction } from './actions.ts';
 import { packageVersion, SERVER_PROTOCOL } from './build.ts';
 import { PAGE } from './page.ts';
 import { projectDirForKey, projectsRoot, serverLockPath } from './paths.ts';
-import { listProjects, readProjectInfo } from './project.ts';
+import { listProjects, readProjectInfo, refreshProjectInfo } from './project.ts';
 import { isValidName, readBindings, readTracker, writeJsonAtomic } from './store.ts';
 
 export interface RunningServer {
@@ -167,7 +167,9 @@ const startLeader = async (preferredPort: number): Promise<RunningServer> => {
       const sessions = readBindings(target.dir)
         .filter((binding) => binding.tracker === name)
         .map((binding) => binding.label);
-      return sendJson(res, { name, key, tracker, sessions, project: readProjectInfo(target.dir) });
+      const stored = readProjectInfo(target.dir);
+      const project = stored && refreshProjectInfo(stored, sessions.length > 0);
+      return sendJson(res, { name, key, tracker, sessions, project });
     }
     if (url === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });

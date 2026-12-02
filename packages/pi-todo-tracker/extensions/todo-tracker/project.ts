@@ -16,6 +16,10 @@ export interface ProjectInfo {
 
 export interface ProjectListing extends ProjectInfo {
   key: string;
+  /** Directory name of the checkout; the stable title, since branches move between worktrees. */
+  worktree: string;
+  /** True for the checkout that holds the .git directory. */
+  mainCheckout: boolean;
   live: boolean;
   cwdExists: boolean;
   trackers: TrackerSummary[];
@@ -33,6 +37,21 @@ const git = (cwd: string, args: string[]): string | undefined => {
   }
 };
 
+/** Repository name from the origin URL, so a checkout directory name does not pose as the repo. */
+const repoNames = new Map<string, string>();
+export const repoNameOf = (repoRoot: string): string => {
+  const known = repoNames.get(repoRoot);
+  if (known) return known;
+  const origin = git(repoRoot, ['remote', 'get-url', 'origin']);
+  const fromOrigin = origin
+    ?.split(/[/:]/)
+    .pop()
+    ?.replace(/\.git$/, '');
+  const name = fromOrigin || basename(repoRoot);
+  repoNames.set(repoRoot, name);
+  return name;
+};
+
 export const currentBranch = (cwd: string): string | undefined =>
   git(cwd, ['branch', '--show-current']) || undefined;
 
@@ -43,7 +62,7 @@ export const describeProject = (cwd: string): ProjectInfo => {
   return {
     cwd,
     repoRoot,
-    repo: basename(repoRoot),
+    repo: repoNameOf(repoRoot),
     branch: currentBranch(cwd),
     lastSeen: Date.now(),
   };
@@ -62,6 +81,16 @@ export const readProjectInfo = (dir: string): ProjectInfo | undefined => {
   }
 };
 
+/** Fills in what changes after .project.json was written: the repo label and a live session's branch. */
+export const refreshProjectInfo = (info: ProjectInfo, live: boolean): ProjectInfo => {
+  const cwdExists = existsSync(info.cwd);
+  return {
+    ...info,
+    repo: existsSync(info.repoRoot) ? repoNameOf(info.repoRoot) : info.repo,
+    branch: live && cwdExists ? (currentBranch(info.cwd) ?? info.branch) : info.branch,
+  };
+};
+
 export const listProjects = (): ProjectListing[] => {
   let keys: string[] = [];
   try {
@@ -71,13 +100,17 @@ export const listProjects = (): ProjectListing[] => {
   }
   return keys.flatMap((key) => {
     const dir = join(projectsRoot(), key);
-    const info = readProjectInfo(dir);
-    if (!info) return [];
+    const stored = readProjectInfo(dir);
+    if (!stored) return [];
+    const live = readBindings(dir).length > 0;
+    const info = refreshProjectInfo(stored, live);
     return [
       {
         ...info,
         key,
-        live: readBindings(dir).length > 0,
+        worktree: basename(info.cwd),
+        mainCheckout: info.cwd === info.repoRoot,
+        live,
         cwdExists: existsSync(info.cwd),
         trackers: listTrackers(dir),
       },

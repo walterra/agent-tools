@@ -6,6 +6,7 @@
  * Commands: /todo-tracker (alias /tt) [open|use|new|list|where]. Tool: todo_tracker.
  */
 import { type FSWatcher, mkdirSync, watch } from 'node:fs';
+import { basename } from 'node:path';
 import { StringEnum } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
@@ -150,8 +151,13 @@ export default function (pi: ExtensionAPI) {
     return root;
   };
 
-  const sessionLabel = (ctx: ExtensionContext): string =>
-    pi.getSessionName() ?? ctx.sessionManager.getSessionId().slice(0, 8);
+  /** A session bound across worktrees says where it runs, so the board can show the link. */
+  const sessionLabel = (ctx: ExtensionContext): string => {
+    const label = pi.getSessionName() ?? ctx.sessionManager.getSessionId().slice(0, 8);
+    return boundRef && boundRef.key !== projectKeyOf(ctx.cwd)
+      ? `${label} (from ${basename(ctx.cwd)})`
+      : label;
+  };
 
   const trackerUrl = (base: string): string =>
     boundRef ? `${base}/p/${encodeURIComponent(boundRef.key)}/t/${boundRef.name}` : base;
