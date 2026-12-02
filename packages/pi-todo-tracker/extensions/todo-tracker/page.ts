@@ -143,8 +143,18 @@ root.onclick=function(e){
 function saveForm(e){
   var el=e.target,id=Number(el.dataset.did);if(!id)return;
   var st=fs(id);
-  if(el.type==='radio'){st.choice=el.value;st.custom=''}
-  else if(el.dataset.field==='custom'){st.custom=el.value;if(el.value)st.choice=undefined}
+  var box=el.closest('.dec')||root;
+  if(el.type==='radio'){
+    st.choice=el.value;st.custom='';
+    var typed=box.querySelector('input[data-field=custom]');
+    if(typed)typed.value='';
+  }else if(el.dataset.field==='custom'){
+    st.custom=el.value;
+    if(el.value){
+      st.choice=undefined;
+      box.querySelectorAll('input[type=radio]').forEach(function(r){r.checked=false});
+    }
+  }
   else if(el.dataset.field==='rationale')st.rationale=el.value;
 }
 root.oninput=saveForm;
